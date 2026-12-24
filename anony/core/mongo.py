@@ -3,7 +3,7 @@
 # This file is part of AnonXMusic
 
 
-from random import randint
+from collections import Counter
 from time import time
 
 from pymongo import AsyncMongoClient
@@ -34,6 +34,12 @@ class MongoDB:
 
         self.auth = {}
         self.authdb = self.db.auth
+
+        self.settings = {}
+        self.settingsdb = self.db.settings
+        self.queuesdb = self.db.queues
+        self.favdb = self.db.favorites
+        self.playlistdb = self.db.playlists
 
         self.chats = []
         self.chatsdb = self.db.chats
@@ -118,8 +124,14 @@ class MongoDB:
             )
 
     # ASSISTANT METHODS
+    def _least_loaded_assistant(self) -> int:
+        count = max(len(userbot.clients), 1)
+        load = Counter(self.assistant.values())
+        ranked = sorted(range(1, count + 1), key=lambda n: (load.get(n, 0), n))
+        return ranked[0]
+
     async def set_assistant(self, chat_id: int) -> int:
-        num = randint(1, len(userbot.clients))
+        num = self._least_loaded_assistant()
         await self.assistantdb.update_one(
             {"_id": chat_id},
             {"$set": {"num": num}},
@@ -150,7 +162,10 @@ class MongoDB:
             num = await self.set_assistant(chat_id)
             self.assistant[chat_id] = num
 
-        return {1: userbot.one, 2: userbot.two, 3: userbot.three}.get(num)
+        client = {1: userbot.one, 2: userbot.two, 3: userbot.three}.get(num)
+        if client is None and userbot.clients:
+            return userbot.clients[0]
+        return client
 
     # BLACKLIST METHODS
     async def add_blacklist(self, chat_id: int) -> None:
@@ -169,7 +184,8 @@ class MongoDB:
 
     async def del_blacklist(self, chat_id: int) -> None:
         if str(chat_id).startswith("-"):
-            self.blacklisted.remove(chat_id)
+            if chat_id in self.blacklisted:
+                self.blacklisted.remove(chat_id)
             return await self.cache.update_one(
                 {"_id": "bl_chats"},
                 {"$pull": {"chat_ids": chat_id}},
@@ -195,7 +211,9 @@ class MongoDB:
     async def add_chat(self, chat_id: int) -> None:
         if not await self.is_chat(chat_id):
             self.chats.append(chat_id)
-            await self.chatsdb.insert_one({"_id": chat_id})
+            await self.chatsdb.update_one(
+                {"_id": chat_id}, {"$setOnInsert": {"_id": chat_id}}, upsert=True
+            )
 
     async def rm_chat(self, chat_id: int) -> None:
         if await self.is_chat(chat_id):
@@ -217,8 +235,9 @@ class MongoDB:
 
     async def set_cmd_delete(self, chat_id: int, delete: bool = False) -> None:
         if delete:
-            self.cmd_delete.append(chat_id)
-        else:
+            if chat_id not in self.cmd_delete:
+                self.cmd_delete.append(chat_id)
+        elif chat_id in self.cmd_delete:
             self.cmd_delete.remove(chat_id)
         await self.chatsdb.update_one(
             {"_id": chat_id},
@@ -238,7 +257,8 @@ class MongoDB:
     async def get_lang(self, chat_id: int) -> str:
         if chat_id not in self.lang:
             doc = await self.langdb.find_one({"_id": chat_id})
-            self.lang[chat_id] = doc["lang"] if doc else config.LANG_CODE
+            code = doc["lang"] if doc and doc.get("lang") else config.LANG_CODE
+            self.lang[chat_id] = code or "en"
         return self.lang[chat_id]
 
     # LOGGER METHODS
@@ -268,9 +288,10 @@ class MongoDB:
         return chat_id in self.admin_play
 
     async def set_play_mode(self, chat_id: int, remove: bool = False) -> None:
-        if remove and chat_id in self.admin_play:
-            self.admin_play.remove(chat_id)
-        else:
+        if remove:
+            if chat_id in self.admin_play:
+                self.admin_play.remove(chat_id)
+        elif chat_id not in self.admin_play:
             self.admin_play.append(chat_id)
         await self.chatsdb.update_one(
             {"_id": chat_id},
@@ -300,7 +321,9 @@ class MongoDB:
     async def add_user(self, user_id: int) -> None:
         if not await self.is_user(user_id):
             self.users.append(user_id)
-            await self.usersdb.insert_one({"_id": user_id})
+            await self.usersdb.update_one(
+                {"_id": user_id}, {"$setOnInsert": {"_id": user_id}}, upsert=True
+            )
 
     async def rm_user(self, user_id: int) -> None:
         if await self.is_user(user_id):
@@ -314,48 +337,143 @@ class MongoDB:
 
 
     async def migrate_coll(self) -> None:
+        """Copy legacy documents into the current schema without dropping collections."""
         logger.info("Migrating users and chats from old collections...")
 
-        users, musers, mchats = [], [], []
-        seen_chats, seen_users = set(), set()
-        users.extend([user async for user in self.usersdb.find()])
-        users.extend([user async for user in self.db.tgusersdb.find()])
-
-        for user in users:
+        seen_users = set()
+        async for user in self.usersdb.find():
             _id = user.get("_id")
             if isinstance(_id, int):
-                user_id = _id
-            else:
-                user_id = int(user.get("user_id"))
+                seen_users.add(_id)
+            elif user.get("user_id") is not None:
+                try:
+                    seen_users.add(int(user.get("user_id")))
+                except (TypeError, ValueError):
+                    continue
 
-            if user_id in seen_users:
+        async for user in self.db.tgusersdb.find():
+            raw = user.get("_id") if isinstance(user.get("_id"), int) else user.get("user_id")
+            try:
+                user_id = int(raw)
+            except (TypeError, ValueError):
                 continue
-            seen_users.add(user_id)
-            musers.append({"_id": user_id})
+            if user_id not in seen_users:
+                await self.usersdb.update_one(
+                    {"_id": user_id}, {"$setOnInsert": {"_id": user_id}}, upsert=True
+                )
+                seen_users.add(user_id)
 
-        await self.usersdb.drop()
-        await self.db.tgusersdb.drop()
-        if musers:
-            await self.usersdb.insert_many(musers)
+        async for user in self.usersdb.find({"_id": {"$not": {"$type": "int"}}}):
+            raw = user.get("user_id")
+            try:
+                user_id = int(raw)
+            except (TypeError, ValueError):
+                continue
+            await self.usersdb.update_one(
+                {"_id": user_id}, {"$setOnInsert": {"_id": user_id}}, upsert=True
+            )
 
         async for chat in self.chatsdb.find():
             _id = chat.get("_id")
             if isinstance(_id, int):
-                chat_id = _id
-            else:
-                chat_id = int(chat.get("chat_id"))
-
-            if chat_id in seen_chats:
                 continue
-            seen_chats.add(chat_id)
-            mchats.append({"_id": chat_id})
+            raw = chat.get("chat_id")
+            try:
+                chat_id = int(raw)
+            except (TypeError, ValueError):
+                continue
+            payload = {k: v for k, v in chat.items() if k != "_id"}
+            payload["_id"] = chat_id
+            await self.chatsdb.update_one(
+                {"_id": chat_id}, {"$setOnInsert": payload}, upsert=True
+            )
 
-        await self.chatsdb.drop()
-        if mchats:
-            await self.chatsdb.insert_many(mchats)
-
-        await self.cache.insert_one({"_id": "migrated"})
+        await self.cache.update_one(
+            {"_id": "migrated"}, {"$set": {"status": True}}, upsert=True
+        )
         logger.info("Migration completed successfully.")
+
+    async def _settings(self, chat_id: int) -> dict:
+        if chat_id not in self.settings:
+            doc = await self.settingsdb.find_one({"_id": chat_id}) or {}
+            self.settings[chat_id] = {
+                "video_quality": doc.get("video_quality", config.VIDEO_QUALITY),
+                "audio_quality": doc.get("audio_quality", config.AUDIO_QUALITY),
+                "volume": int(doc.get("volume", 100)),
+                "speed": float(doc.get("speed", 1.0)),
+                "autoplay": bool(doc.get("autoplay", False)),
+                "clean_mode": bool(doc.get("clean_mode", False)),
+                "channel_play": doc.get("channel_play"),
+            }
+        return self.settings[chat_id]
+
+    async def get_setting(self, chat_id: int, key: str):
+        data = await self._settings(chat_id)
+        return data.get(key)
+
+    async def set_setting(self, chat_id: int, key: str, value) -> None:
+        data = await self._settings(chat_id)
+        data[key] = value
+        await self.settingsdb.update_one(
+            {"_id": chat_id}, {"$set": {key: value}}, upsert=True
+        )
+
+    async def save_queue(self, chat_id: int, items: list[dict]) -> None:
+        if not config.PERSIST_QUEUE:
+            return
+        await self.queuesdb.update_one(
+            {"_id": chat_id}, {"$set": {"items": items}}, upsert=True
+        )
+
+    async def load_queue(self, chat_id: int) -> list[dict]:
+        if not config.PERSIST_QUEUE:
+            return []
+        doc = await self.queuesdb.find_one({"_id": chat_id}) or {}
+        return doc.get("items") or []
+
+    async def load_all_queues(self) -> dict[int, list[dict]]:
+        if not config.PERSIST_QUEUE:
+            return {}
+        out = {}
+        async for doc in self.queuesdb.find():
+            out[int(doc["_id"])] = doc.get("items") or []
+        return out
+
+    async def add_favorite(self, user_id: int, item: dict) -> None:
+        await self.favdb.update_one(
+            {"_id": user_id},
+            {"$addToSet": {"items": item}},
+            upsert=True,
+        )
+
+    async def get_favorites(self, user_id: int) -> list[dict]:
+        doc = await self.favdb.find_one({"_id": user_id}) or {}
+        return doc.get("items") or []
+
+    async def remove_favorite(self, user_id: int, item_id: str) -> None:
+        await self.favdb.update_one(
+            {"_id": user_id}, {"$pull": {"items": {"id": item_id}}}
+        )
+
+    async def save_playlist(self, user_id: int, name: str, items: list[dict]) -> None:
+        await self.playlistdb.update_one(
+            {"_id": f"{user_id}:{name.lower()}"},
+            {"$set": {"user_id": user_id, "name": name, "items": items}},
+            upsert=True,
+        )
+
+    async def get_playlist(self, user_id: int, name: str) -> list[dict]:
+        doc = await self.playlistdb.find_one({"_id": f"{user_id}:{name.lower()}"}) or {}
+        return doc.get("items") or []
+
+    async def list_playlists(self, user_id: int) -> list[str]:
+        names = []
+        async for doc in self.playlistdb.find({"user_id": user_id}):
+            names.append(doc.get("name") or "")
+        return [n for n in names if n]
+
+    async def delete_playlist(self, user_id: int, name: str) -> None:
+        await self.playlistdb.delete_one({"_id": f"{user_id}:{name.lower()}"})
 
     async def load_cache(self) -> None:
         doc = await self.cache.find_one({"_id": "migrated"})

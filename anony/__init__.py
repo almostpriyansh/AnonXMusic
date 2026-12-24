@@ -3,10 +3,23 @@
 # This file is part of AnonXMusic
 
 
+import sys
 import time
 import asyncio
 import logging
 from logging.handlers import RotatingFileHandler
+
+if sys.platform != "win32":
+    try:
+        import uvloop
+        # uvloop.install() is deprecated on 3.12+, but Pyrogram/PyTgCalls still
+        # start through asyncio.run(); set the policy when the helper exists.
+        if hasattr(uvloop, "install"):
+            uvloop.install()
+        else:
+            asyncio.set_event_loop_policy(uvloop.EventLoopPolicy())
+    except Exception:
+        pass
 
 logging.basicConfig(
     format="[%(asctime)s - %(levelname)s] - %(name)s: %(message)s",
@@ -25,7 +38,7 @@ logging.getLogger("pytgcalls").setLevel(logging.ERROR)
 logger = logging.getLogger(__name__)
 
 
-__version__ = "3.0.3"
+__version__ = "4.0.0"
 
 from config import Config
 
@@ -71,6 +84,10 @@ async def stop() -> None:
         except asyncio.exceptions.CancelledError:
             pass
 
+    try:
+        await anon.exit()
+    except Exception:
+        pass
     await app.exit()
     await userbot.exit()
     await db.close()

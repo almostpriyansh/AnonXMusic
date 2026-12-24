@@ -30,9 +30,9 @@ Built with Python, Pyrogram, and Py-TgCalls, it’s optimized for reliability an
 <h2>🔥 Features</h2>
 
 - 🎧 Stream low-latency audio in real time to <b>Telegram group video chats</b>
-- 🌐 Supports multiple platforms like <b>YouTube, Spotify, Apple Music, SoundCloud</b>
-- ⚡ Advanced queue management with auto-play
-- ⚙️ Easy deployment — works on Local, VPS, or Heroku
+- 🌐 YouTube playback, plus Spotify, Apple Music, and SoundCloud links matched to YouTube
+- ⚡ Queue tools, prefetch, disk cache, and per-chat quality controls
+- ⚙️ Easy deployment — works on Local, VPS, Docker, or Heroku
 - ❤️ Built with Python
 <hr>
 
@@ -42,6 +42,7 @@ Built with Python, Pyrogram, and Py-TgCalls, it’s optimized for reliability an
 
 - <a href="https://www.python.org">Python 3.11+</a> installed  
 - <a href="https://deno.com/">deno</a> & <a href="https://ffmpeg.org/">ffmpeg</a> installed on your system  
+- Optional: <code>aria2</code> for faster fragment downloads, and Noto fonts for Arabic/Indic thumbnails  
 - Required variables mentioned in <a href="https://github.com/AnonymousX1025/AnonXMusic/blob/master/sample.env">sample.env</a>
 
 <details>
@@ -120,9 +121,14 @@ OWNER_ID=123456789
 LOGGER_ID=-1001234567890
 MONGO_URL=mongodb+srv://
 SESSION=BQgfh...AA
+COOKIES_URL=https://example.com/cookies.txt
+PROXY=
+VIDEO_QUALITY=480
 ```
 
-> 📝 Check <a href="https://github.com/AnonymousX1025/AnonXMusic/blob/master/config.py">config.py</a> for all available options.
+> 📝 Check <a href="https://github.com/almostpriyansh/AnonXMusic/blob/master/sample.env">sample.env</a> and <a href="https://github.com/almostpriyansh/AnonXMusic/blob/master/config.py">config.py</a> for all available options.
+>
+> YouTube cookies are strongly recommended on VPS/Docker hosts. Put a Netscape cookie file in <code>anony/cookies/</code>, set <code>COOKIES_FILE</code>, or set <code>COOKIES_URL</code> to any direct download URL.
 </details>
 
 <hr>
@@ -137,12 +143,18 @@ SESSION=BQgfh...AA
     <pre>
 /play [song name or link] -> Play audio in the videochat
 /vplay [song name or link] -> Play video in the videochat
+/cplay [song name or link] -> Play in the linked channel
 /pause -> Pause playback
 /resume -> Resume playback
 /skip -> Skip to next track
 /stop -> Stop playback
 /seek -> Seeks the stream
 /queue -> Show queue
+/song or /video -> Download audio or video
+/lyrics -> Search lyrics
+/quality 480 -> Set video quality
+/volume 120 -> Set assistant volume
+/speed 1.25 -> Set playback speed
     </pre>
 </details>
 

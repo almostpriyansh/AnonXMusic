@@ -8,8 +8,8 @@ import asyncio
 
 from pyrogram import enums, errors, filters, types
 
-from anony import anon, app, config, db, lang, queue, tasks, userbot, yt
-from anony.helpers import buttons
+from anony import anon, app, config, db, lang, queue, tasks, userbot
+from anony.helpers import buttons, diskcache
 
 
 @app.on_message(filters.video_chat_started, group=19)
@@ -21,6 +21,7 @@ async def _watcher_vc(_, m: types.Message):
 async def auto_leave():
     while True:
         await asyncio.sleep(3600)
+        skip = set(config.AUTO_LEAVE_SKIP) | {app.logger}
         for ub in userbot.clients:
             try:
                 chats = [dialog.chat.id async for dialog in ub.get_dialogs()
@@ -28,7 +29,7 @@ async def auto_leave():
                                 enums.ChatType.GROUP, enums.ChatType.SUPERGROUP,
                             ]][-20:]
                 for chat in chats:
-                    if chat in [app.logger, -1001686672798, -1001549206010]:
+                    if chat in skip:
                         continue
                     if chat in db.active_calls:
                         continue
@@ -51,9 +52,35 @@ async def track_time():
                 media = queue.get_current(chat_id)
                 if not media:
                     continue
-                media.time += 1
+                speed = float(await db.get_setting(chat_id, "speed") or 1.0)
+                media.time += max(speed, 0.5)
     except asyncio.CancelledError:
         raise
+
+
+async def prefetch_loop(sleep=8):
+    while True:
+        await asyncio.sleep(sleep)
+        for chat_id in list(db.active_calls):
+            if not await db.playing(chat_id):
+                continue
+            media = queue.get_current(chat_id)
+            if not media or not media.duration_sec:
+                continue
+            remaining = max(media.duration_sec - media.time, 0)
+            if remaining <= 45:
+                asyncio.create_task(anon.prefetch(chat_id))
+
+
+async def cache_loop(sleep=600):
+    while True:
+        await asyncio.sleep(sleep)
+        try:
+            await asyncio.to_thread(diskcache.cleanup)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            pass
 
 
 async def update_timer(length=10, sleep=12):
@@ -69,15 +96,10 @@ async def update_timer(length=10, sleep=12):
                 duration, message_id = media.duration_sec, media.message_id
                 if not duration or not message_id or not media.time:
                     continue
-                played = media.time
+                played = int(media.time)
                 remaining = max(duration - played, 0)
                 pos = min(int((played / duration) * length), length - 1)
                 timer = "—" * pos + "◉" + "—" * (length - pos - 1)
-
-                if remaining <= 30:
-                    next = queue.get_next(chat_id, check=True)
-                    if next and not next.file_path:
-                        next.file_path = await yt.download(next.id, video=next.video)
 
                 if remaining < 10:
                     remove = True
@@ -108,30 +130,38 @@ async def vc_watcher(sleep=15):
     while True:
         await asyncio.sleep(sleep)
         for chat_id in list(db.active_calls):
-            client = await db.get_assistant(chat_id)
-            media = queue.get_current(chat_id)
-            if not media:
+            try:
+                client = await db.get_assistant(chat_id)
+                media = queue.get_current(chat_id)
+                if not media:
+                    continue
+                participants = await client.get_participants(chat_id)
+                if len(participants) < 2 and media.time > 30:
+                    _lang = await lang.get_lang(chat_id)
+                    try:
+                        sent = await app.edit_message_reply_markup(
+                            chat_id=chat_id,
+                            message_id=media.message_id,
+                            reply_markup=buttons.controls(
+                                chat_id=chat_id, status=_lang["stopped"], remove=True
+                            ),
+                        )
+                        await anon.stop(chat_id)
+                        await sent.reply_text(_lang["auto_left"])
+                    except errors.MessageIdInvalid:
+                        pass
+            except asyncio.CancelledError:
+                raise
+            except Exception:
                 continue
-            participants = await client.get_participants(chat_id)
-            if len(participants) < 2 and media.time > 30:
-                _lang = await lang.get_lang(chat_id)
-                try:
-                    sent = await app.edit_message_reply_markup(
-                        chat_id=chat_id,
-                        message_id=media.message_id,
-                        reply_markup=buttons.controls(
-                            chat_id=chat_id, status=_lang["stopped"], remove=True
-                        ),
-                    )
-                    await anon.stop(chat_id)
-                    await sent.reply_text(_lang["auto_left"])
-                except errors.MessageIdInvalid:
-                    pass
 
 
-if config.AUTO_END:
-    tasks.append(asyncio.create_task(vc_watcher()))
-if config.AUTO_LEAVE:
-    tasks.append(asyncio.create_task(auto_leave()))
-tasks.append(asyncio.create_task(track_time()))
-tasks.append(asyncio.create_task(update_timer()))
+def start_background_tasks():
+    if config.AUTO_END:
+        tasks.append(asyncio.create_task(vc_watcher()))
+    if config.AUTO_LEAVE:
+        tasks.append(asyncio.create_task(auto_leave()))
+    tasks.append(asyncio.create_task(track_time()))
+    tasks.append(asyncio.create_task(update_timer()))
+    tasks.append(asyncio.create_task(prefetch_loop()))
+    tasks.append(asyncio.create_task(cache_loop()))
