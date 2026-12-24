@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [master, "cursor/**"]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+      - name: Install dependencies
+        run: uv sync --frozen --group dev
+      - name: Import smoke test
+        env:
+          API_ID: "1"
+          API_HASH: "hash"
+          BOT_TOKEN: "1:token"
+          MONGO_URL: "mongodb://localhost:27017"
+          LOGGER_ID: "-1001"
+          OWNER_ID: "1"
+          SESSION: "session"
+        run: uv run python -c "import anony; from anony.core.youtube import YouTube; from anony.helpers._utilities import Utilities; print(anony.__version__)"
+      - name: Unit tests
+        env:
+          API_ID: "1"
+          API_HASH: "hash"
+          BOT_TOKEN: "1:token"
+          MONGO_URL: "mongodb://localhost:27017"
+          LOGGER_ID: "-1001"
+          OWNER_ID: "1"
+          SESSION: "session"
+        run: uv run pytest -q

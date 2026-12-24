@@ -1,1 +1,5 @@
-uv run python3 -m anony
+#!/usr/bin/env bash
+if [ -x .venv/bin/python ]; then
+  exec .venv/bin/python -m anony
+fi
+exec uv run python3 -m anony

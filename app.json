@@ -39,6 +39,36 @@
             "description": "A Pyrogram v2 String Session from @StringFatherBot on Telegram.",
             "value": "",
             "required": true
+        },
+        "SESSION2": {
+            "description": "Optional second assistant session.",
+            "value": "",
+            "required": false
+        },
+        "SESSION3": {
+            "description": "Optional third assistant session.",
+            "value": "",
+            "required": false
+        },
+        "COOKIES_URL": {
+            "description": "Optional YouTube cookie file URLs, separated by spaces.",
+            "value": "",
+            "required": false
+        },
+        "PROXY": {
+            "description": "Optional HTTP or SOCKS proxy for yt-dlp.",
+            "value": "",
+            "required": false
+        },
+        "VIDEO_QUALITY": {
+            "description": "Default video quality: 360, 480, 720, or 1080.",
+            "value": "480",
+            "required": false
+        },
+        "PERSIST_QUEUE": {
+            "description": "Set True to restore queue metadata after restart.",
+            "value": "False",
+            "required": false
         }
     }
 }
