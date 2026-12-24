@@ -82,7 +82,8 @@ async def _controls(_, query: types.CallbackQuery):
         if not media or pos == -1:
             return await query.edit_message_text(query.lang["play_expired"])
 
-        m_id = queue.get_current(chat_id).message_id
+        current = queue.get_current(chat_id)
+        m_id = current.message_id if current else 0
         queue.force_add(chat_id, media, remove=pos)
         try:
             await app.delete_messages(
@@ -100,6 +101,8 @@ async def _controls(_, query: types.CallbackQuery):
 
     elif action == "replay":
         media = queue.get_current(chat_id)
+        if not media:
+            return await query.answer(query.lang["not_playing"], show_alert=True)
         media.user = user
         await anon.replay(chat_id)
         status = query.lang["replayed"]
@@ -113,17 +116,20 @@ async def _controls(_, query: types.CallbackQuery):
     try:
         if action in ["skip", "replay", "stop"]:
             await query.message.reply_text(reply, quote=False)
-            await query.message.delete()
-        else:
-            mtext = re.sub(
-                r"\n\n<blockquote>.*?</blockquote>",
-                "",
-                query.message.caption.html or query.message.text.html,
-                flags=re.DOTALL,
-            )
-            keyboard = buttons.controls(
-                chat_id, status=status if action != "resume" else None
-            )
+            try:
+                await query.message.delete()
+            except Exception:
+                pass
+            return
+        mtext = re.sub(
+            r"\n\n<blockquote>.*?</blockquote>",
+            "",
+            query.message.caption.html or query.message.text.html,
+            flags=re.DOTALL,
+        )
+        keyboard = buttons.controls(
+            chat_id, status=status if action != "resume" else None
+        )
         await query.edit_message_text(
             f"{mtext}\n\n<blockquote>{reply}</blockquote>", reply_markup=keyboard
         )

@@ -8,7 +8,12 @@ import asyncio
 from pyrogram import enums, errors, types
 
 from anony import app, config, db, logger, queue, yt
+from anony.core.platforms import platforms
 from anony.helpers import utils
+
+
+def _flag(command: list[str], flag: str) -> bool:
+    return any(part == flag for part in command[1:])
 
 
 def checkUB(play):
@@ -17,26 +22,36 @@ def checkUB(play):
             return await m.reply_text(m.lang["play_user_invalid"])
 
         chat_id = m.chat.id
+        target_id = getattr(m, "play_chat_id", None) or chat_id
         if m.chat.type != enums.ChatType.SUPERGROUP:
             await m.reply_text(m.lang["play_chat_invalid"])
             return await app.leave_chat(chat_id)
 
-        if not m.reply_to_message and (
-            len(m.command) < 2 or (len(m.command) == 2 and m.command[1] == "-f")
+        needs_query = m.command[0] not in {
+            "favorites", "myfav", "playplist", "playlistplay"
+        }
+        if needs_query and not m.reply_to_message and (
+            len(m.command) < 2 or (len(m.command) == 2 and m.command[1] in {"-f", "-v"})
         ):
             return await m.reply_text(m.lang["play_usage"])
 
-        if len(queue.get_queue(chat_id)) >= config.QUEUE_LIMIT:
+        if len(queue.get_queue(target_id)) >= config.QUEUE_LIMIT:
             return await m.reply_text(m.lang["play_queue_full"].format(config.QUEUE_LIMIT))
 
-        force = m.command[0].endswith("force") or (
-            len(m.command) > 1 and "-f" in m.command[1]
+        force = m.command[0].endswith("force") or _flag(m.command, "-f")
+        video = (
+            (m.command[0][0] == "v" or m.command[0].startswith("cv") or _flag(m.command, "-v"))
+            and config.VIDEO_PLAY
         )
-        video = m.command[0][0] == "v" and config.VIDEO_PLAY
         url = utils.get_url(m)
         if url and yt.invalid(url):
             return await m.reply_text(m.lang["play_not_found"].format(config.SUPPORT_CHAT))
-        m3u8 = url and not yt.valid(url)
+
+        stream = False
+        if url and not yt.valid(url) and not platforms.matches(url):
+            if not utils.is_safe_stream_url(url):
+                return await m.reply_text(m.lang["play_not_found"].format(config.SUPPORT_CHAT))
+            stream = True
 
         play_mode = await db.get_play_mode(chat_id)
         if play_mode or force:
@@ -48,17 +63,19 @@ def checkUB(play):
             ):
                 return await m.reply_text(m.lang["play_admin"])
 
-        if chat_id not in db.active_calls:
-            client = await db.get_client(chat_id)
+        if target_id not in db.active_calls:
+            client = await db.get_client(target_id)
+            if client is None:
+                return await m.reply_text(m.lang["play_invite_error"].format("NoAssistant"))
             try:
-                member = await app.get_chat_member(chat_id, client.id)
+                member = await app.get_chat_member(target_id, client.id)
                 if member.status in [
                     enums.ChatMemberStatus.BANNED,
                     enums.ChatMemberStatus.RESTRICTED,
                 ]:
                     try:
                         await app.unban_chat_member(
-                            chat_id=chat_id, user_id=client.id
+                            chat_id=target_id, user_id=client.id
                         )
                     except Exception:
                         return await m.reply_text(
@@ -72,19 +89,18 @@ def checkUB(play):
             except errors.ChatAdminRequired:
                 return await m.reply_text(m.lang["admin_required"])
             except errors.UserNotParticipant:
-                if m.chat.username:
-                    invite_link = m.chat.username
-                else:
-                    try:
-                        invite_link = (await app.get_chat(chat_id)).invite_link
-                        if not invite_link:
-                            invite_link = await app.export_chat_invite_link(chat_id)
-                    except errors.ChatAdminRequired:
-                        return await m.reply_text(m.lang["admin_required"])
-                    except Exception as ex:
-                        return await m.reply_text(
-                            m.lang["play_invite_error"].format(type(ex).__name__)
-                        )
+                invite_link = None
+                try:
+                    chat = await app.get_chat(target_id)
+                    invite_link = chat.username or chat.invite_link
+                    if not invite_link:
+                        invite_link = await app.export_chat_invite_link(target_id)
+                except errors.ChatAdminRequired:
+                    return await m.reply_text(m.lang["admin_required"])
+                except Exception as ex:
+                    return await m.reply_text(
+                        m.lang["play_invite_error"].format(type(ex).__name__)
+                    )
 
                 umm = await m.reply_text(m.lang["play_invite"].format(app.name))
                 await asyncio.sleep(2)
@@ -95,7 +111,7 @@ def checkUB(play):
                 except errors.InviteRequestSent:
                     await asyncio.sleep(2)
                     try:
-                        await app.approve_chat_join_request(chat_id, client.id)
+                        await app.approve_chat_join_request(target_id, client.id)
                     except errors.HideRequesterMissing:
                         pass
                     except Exception as ex:
@@ -103,7 +119,7 @@ def checkUB(play):
                             m.lang["play_invite_error"].format(type(ex).__name__)
                         )
                 except Exception as ex:
-                    logger.error(f"Error joining chat - {chat_id}: {ex}")
+                    logger.error(f"Error joining chat - {target_id}: {ex}")
                     return await umm.edit_text(
                         m.lang["play_invite_error"].format(type(ex).__name__)
                     )
@@ -116,6 +132,6 @@ def checkUB(play):
             except Exception:
                 pass
 
-        return await play(_, m, force, m3u8, video, url)
+        return await play(_, m, force, stream, video, url)
 
     return wrapper

@@ -48,12 +48,12 @@ async def _logger(_, m: types.Message):
 async def _restart(_, m: types.Message):
     sent = await m.reply_text(m.lang["restarting"])
 
-    for directory in ["cache", "downloads"]:
-        shutil.rmtree(directory, ignore_errors=True)
-
     await sent.edit_text(m.lang["restarted"])
     task = asyncio.create_task(stop())
     await task
+
+    for directory in ["cache", "downloads"]:
+        shutil.rmtree(directory, ignore_errors=True)
 
     try: os.remove("log.txt")
     except Exception: pass

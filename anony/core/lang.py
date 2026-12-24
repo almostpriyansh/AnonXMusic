@@ -47,13 +47,21 @@ class Language:
         logger.info(f"Loaded languages: {', '.join(languages.keys())}")
         return languages
 
+    def _merged(self, lang_code: str) -> dict:
+        base = dict(self.languages.get("en") or {})
+        chosen = self.languages.get(lang_code) or {}
+        base.update(chosen)
+        return base
+
     async def get_lang(self, chat_id: int) -> dict:
         lang_code = await db.get_lang(chat_id)
-        return self.languages[lang_code]
+        if lang_code not in self.languages and lang_code != "en":
+            lang_code = config_lang_fallback(self, lang_code)
+        return self._merged(lang_code)
 
     def get_languages(self) -> dict:
         files = {f.stem for f in self.lang_dir.glob("*.json")}
-        return {code: self.lang_codes[code] for code in sorted(files)}
+        return {code: self.lang_codes[code] for code in sorted(files) if code in self.lang_codes}
 
     def language(self):
         def decorator(func):
@@ -68,7 +76,7 @@ class Language:
                     None,
                 )
 
-                if not fallen.from_user:
+                if not fallen or not getattr(fallen, "from_user", None):
                     return
 
                 if hasattr(fallen, "chat"):
@@ -83,7 +91,7 @@ class Language:
                     return await chat.leave()
 
                 lang_code = await db.get_lang(chat.id)
-                lang_dict = self.languages[lang_code]
+                lang_dict = self._merged(lang_code if lang_code in self.languages else "en")
 
                 setattr(fallen, "lang", lang_dict)
                 try:
@@ -104,3 +112,12 @@ class Language:
             return wrapper
 
         return decorator
+
+
+def config_lang_fallback(lang_obj: Language, lang_code: str) -> str:
+    from anony import config
+    if lang_code in lang_obj.languages:
+        return lang_code
+    if config.LANG_CODE in lang_obj.languages:
+        return config.LANG_CODE
+    return "en"

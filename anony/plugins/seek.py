@@ -6,7 +6,7 @@
 from pyrogram import filters, types
 
 from anony import anon, app, db, lang, queue
-from anony.helpers import can_manage_vc
+from anony.helpers import buttons, can_manage_vc
 
 
 @app.on_message(filters.command(["seek", "seekback"]) & filters.group & ~app.bl_users)
@@ -30,18 +30,18 @@ async def _seek(_, m: types.Message):
         return await m.reply_text(m.lang["play_already_paused"])
 
     media = queue.get_current(m.chat.id)
-    if not media.duration_sec:
+    if not media or not media.duration_sec:
         return await m.reply_text(m.lang["play_seek_no_dur"])
 
     sent = await m.reply_text(m.lang["play_seeking"])
     if m.command[0] == "seekback":
         stype = m.lang["backward"]
-        start_from = media.time - to_seek
+        start_from = int(media.time) - to_seek
         if start_from < 1:
             start_from = 1
     else:
         stype = m.lang["forward"]
-        start_from = media.time + to_seek
+        start_from = int(media.time) + to_seek
         if start_from + 10 > media.duration_sec:
             start_from = media.duration_sec - 5
 
@@ -50,3 +50,12 @@ async def _seek(_, m: types.Message):
     await sent.edit_text(
         m.lang["play_seeked"].format(stype, start_from, m.from_user.mention)
     )
+    if media.message_id:
+        try:
+            await app.edit_message_reply_markup(
+                chat_id=m.chat.id,
+                message_id=media.message_id,
+                reply_markup=buttons.controls(m.chat.id),
+            )
+        except Exception:
+            pass

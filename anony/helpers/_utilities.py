@@ -3,11 +3,21 @@
 # This file is part of AnonXMusic
 
 
+import ipaddress
 import re
+import socket
+from urllib.parse import urlparse
 
 from pyrogram import enums, types
 
 from anony import app
+
+
+_BLOCKED_HOSTS = {
+    "localhost",
+    "localhost.localdomain",
+    "metadata.google.internal",
+}
 
 
 class Utilities:
@@ -33,10 +43,27 @@ class Utilities:
         else:
             return f"{bytes / 1024:.2f} KB"
 
-    def to_seconds(self, time: str) -> int:
-        parts = [int(p) for p in time.strip().split(":")]
+    def to_seconds(self, time) -> int:
+        if time is None:
+            return 0
+        text = str(time).strip()
+        if not text or text.upper() in {"LIVE", "LIVE STREAM"}:
+            return 0
+        try:
+            parts = [int(p) for p in text.split(":")]
+        except ValueError:
+            return 0
+        if not parts:
+            return 0
         return sum(value * 60**i for i, value in enumerate(reversed(parts)))
 
+    def format_duration(self, seconds: int) -> str:
+        seconds = max(int(seconds or 0), 0)
+        h, rem = divmod(seconds, 3600)
+        m, s = divmod(rem, 60)
+        if h:
+            return f"{h}:{m:02d}:{s:02d}"
+        return f"{m}:{s:02d}"
 
     def get_url(self, message_1: types.Message) -> str | None:
         link = None
@@ -63,6 +90,54 @@ class Utilities:
             return link.split("&si")[0].split("?si")[0]
         return None
 
+    def is_safe_stream_url(self, url: str) -> bool:
+        if not url or not isinstance(url, str):
+            return False
+        try:
+            parsed = urlparse(url.strip())
+        except Exception:
+            return False
+        if parsed.scheme not in {"http", "https"}:
+            return False
+        host = (parsed.hostname or "").strip().lower().rstrip(".")
+        if not host or host in _BLOCKED_HOSTS or host.endswith(".local"):
+            return False
+        if host.endswith(".internal") or host.endswith(".localhost"):
+            return False
+        try:
+            ip = ipaddress.ip_address(host)
+            return self._public_ip(ip)
+        except ValueError:
+            pass
+        try:
+            infos = socket.getaddrinfo(host, parsed.port or 80, type=socket.SOCK_STREAM)
+        except socket.gaierror:
+            # Unresolvable hosts are rejected so ffmpeg never follows them.
+            return False
+        for info in infos:
+            addr = info[4][0]
+            try:
+                if not self._public_ip(ipaddress.ip_address(addr)):
+                    return False
+            except ValueError:
+                return False
+        return True
+
+    def _public_ip(self, ip) -> bool:
+        return not (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_multicast
+            or ip.is_reserved
+            or ip.is_unspecified
+        )
+
+    def is_stream_url(self, url: str) -> bool:
+        if not self.is_safe_stream_url(url):
+            return False
+        path = urlparse(url).path.lower()
+        return path.endswith((".m3u8", ".mp3", ".mp4", ".aac", ".ogg", ".opus", ".webm", ".mkv", ".flac", ".wav")) or "m3u8" in url.lower()
 
     async def extract_user(self, msg: types.Message) -> types.User | None:
         if msg.reply_to_message:
@@ -83,7 +158,6 @@ class Utilities:
                 pass
 
         return None
-
 
     async def play_log(
         self,
