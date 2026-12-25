@@ -47,7 +47,12 @@ async def _speed(_, m: types.Message):
     media = queue.get_current(m.chat.id)
     if media:
         sent = await m.reply_text(m.lang["speed_applying"])
-        await anon.play_media(m.chat.id, sent, media, int(media.time or 1))
+        async with anon.lock_for(m.chat.id):
+            current = queue.get_current(m.chat.id)
+            if current:
+                await anon._play_media_locked(
+                    m.chat.id, sent, current, int(current.time or 1)
+                )
         return await sent.edit_text(m.lang["speed_set"].format(speed))
     await m.reply_text(m.lang["speed_set"].format(speed))
 

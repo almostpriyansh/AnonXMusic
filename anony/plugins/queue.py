@@ -6,7 +6,11 @@
 from pyrogram import filters, types
 
 from anony import app, config, db, lang, queue, thumb
-from anony.helpers import Track, buttons
+from anony.helpers import Track, buttons, utils
+
+
+def format_queue_title(media, limit: int = 50) -> str:
+    return utils.escape_html(getattr(media, "title", None), limit=limit)
 
 
 @app.on_message(filters.command(["queue", "playing"]) & filters.group & ~app.bl_users)
@@ -17,6 +21,8 @@ async def _queue_func(_, m: types.Message):
 
     _reply = await m.reply_text(m.lang["queue_fetching"])
     _queue = queue.get_queue(m.chat.id)
+    if not _queue:
+        return await _reply.edit_text(m.lang["not_playing"])
     _media = _queue[0]
     _thumb = (
         await thumb.generate(_media)
@@ -24,10 +30,10 @@ async def _queue_func(_, m: types.Message):
         else config.DEFAULT_THUMB
     ) if config.THUMB_GEN else None
     _text = m.lang["queue_curr"].format(
-        _media.url,
-        _media.title[:50],
-        _media.duration,
-        _media.user,
+        utils.escape_html(_media.url, fallback=""),
+        format_queue_title(_media, 50),
+        utils.escape_html(_media.duration, fallback="0:00"),
+        _media.user or "",
     )
     _queue.pop(0)
 
@@ -37,7 +43,7 @@ async def _queue_func(_, m: types.Message):
             if i == 15:
                 break
             _text += m.lang["queue_item"].format(
-                i + 1, media.title, media.duration
+                i + 1, format_queue_title(media, 50), utils.escape_html(media.duration, fallback="0:00")
             )
         _text += "</blockquote>"
 

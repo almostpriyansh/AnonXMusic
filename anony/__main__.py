@@ -75,6 +75,9 @@ def _item_to_dict(item) -> dict:
     }
 
 
+_persist_tasks: set[asyncio.Task] = set()
+
+
 async def persist_queue(chat_id: int) -> None:
     items = [_item_to_dict(item) for item in queue.get_queue(chat_id)]
     await db.save_queue(chat_id, items)
@@ -85,9 +88,27 @@ def _schedule_persist(chat_id: int) -> None:
         return
     try:
         loop = asyncio.get_running_loop()
-        loop.create_task(persist_queue(chat_id))
+        task = loop.create_task(persist_queue(chat_id))
+        _persist_tasks.add(task)
+        task.add_done_callback(_persist_tasks.discard)
     except RuntimeError:
         pass
+
+
+async def flush_persist_tasks(timeout: float = 10.0) -> None:
+    pending = [task for task in list(_persist_tasks) if not task.done()]
+    if pending:
+        _, still = await asyncio.wait(pending, timeout=timeout)
+        for task in still:
+            task.cancel()
+        if still:
+            await asyncio.gather(*still, return_exceptions=True)
+    if config.PERSIST_QUEUE:
+        for chat_id in list(queue.queues):
+            try:
+                await persist_queue(chat_id)
+            except Exception:
+                pass
 
 
 async def restore_queues() -> None:
@@ -129,6 +150,7 @@ async def main():
     logger.info(f"Loaded {len(app.sudoers)} sudo users.")
 
     await idle()
+    await flush_persist_tasks()
     await stop()
 
 

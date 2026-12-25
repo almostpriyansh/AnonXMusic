@@ -3,6 +3,7 @@
 # This file is part of AnonXMusic
 
 
+import html
 import ipaddress
 import re
 import socket
@@ -56,6 +57,17 @@ class Utilities:
         if not parts:
             return 0
         return sum(value * 60**i for i, value in enumerate(reversed(parts)))
+
+    def escape_html(
+        self,
+        value,
+        limit: int | None = None,
+        fallback: str = "Unknown",
+    ) -> str:
+        text = fallback if value is None or value == "" else str(value)
+        if limit is not None:
+            text = text[:limit]
+        return html.escape(text, quote=True)
 
     def format_duration(self, seconds: int) -> str:
         seconds = max(int(seconds or 0), 0)
@@ -171,11 +183,11 @@ class Utilities:
         _text = m.lang["play_log"].format(
             app.name,
             m.chat.id,
-            m.chat.title,
+            self.escape_html(m.chat.title, fallback=""),
             m.from_user.id,
             m.from_user.mention,
             link,
-            title,
+            self.escape_html(title),
             duration,
         )
         await app.send_message(chat_id=app.logger, text=_text)

@@ -6,7 +6,7 @@
 from pyrogram import enums, filters, types
 
 from anony import app, db, lang
-from anony.helpers import admin_check
+from anony.helpers import admin_check, utils
 from anony.plugins.play import play_hndlr
 
 
@@ -28,7 +28,7 @@ async def _set_channel(_, m: types.Message):
     if chat.type not in {enums.ChatType.CHANNEL, enums.ChatType.SUPERGROUP}:
         return await m.reply_text(m.lang["cplay_invalid"])
     await db.set_setting(m.chat.id, "channel_play", chat.id)
-    await m.reply_text(m.lang["cplay_set"].format(chat.title or chat.id))
+    await m.reply_text(m.lang["cplay_set"].format(utils.escape_html(chat.title or chat.id)))
 
 
 @app.on_message(
@@ -42,11 +42,6 @@ async def _cplay(_, m: types.Message):
     if not channel_id:
         return await m.reply_text(m.lang["cplay_missing"])
     m.play_chat_id = int(channel_id)
-    # Reuse the normal play pipeline; checkUB reads play_chat_id.
-    from anony.helpers._play import checkUB
-
-    @checkUB
-    async def _inner(_, msg, force=False, stream=False, video=False, url=None):
-        return await play_hndlr(_, msg, force, stream, video, url)
-
-    await _inner(_, m)
+    # play_hndlr is already wrapped by @checkUB, which only accepts (_, m)
+    # and reads play_chat_id for the linked channel.
+    await play_hndlr(_, m)

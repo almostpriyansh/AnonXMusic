@@ -13,11 +13,20 @@ from anony.helpers import buttons, utils
 from anony.helpers._play import checkUB
 
 
+def should_queue_track(*, force: bool, has_active_call: bool) -> bool:
+    """Queue without starting playback only when a call is already active."""
+    if force:
+        return False
+    return has_active_call
+
+
 def playlist_to_queue(chat_id: int, tracks: list) -> str:
     text = "<blockquote expandable>"
     for track in tracks:
+        if len(queue.get_queue(chat_id)) >= config.QUEUE_LIMIT:
+            break
         pos = queue.add(chat_id, track)
-        text += f"<b>{pos}.</b> {track.title}\n"
+        text += f"<b>{pos}.</b> {utils.escape_html(track.title)}\n"
     text = text[:1948] + "</blockquote>"
     return text
 
@@ -106,49 +115,77 @@ async def play_hndlr(
         await utils.play_log(m, sent.link, file.title, file.duration)
 
     file.user = mention
-    if force:
-        queue.force_add(chat_id, file)
-    else:
-        position = queue.add(chat_id, file)
-
-        if position != 0 or await db.get_call(chat_id):
-            await sent.edit_text(
-                m.lang["play_queued"].format(
-                    position,
-                    file.url or "",
-                    file.title,
-                    file.duration,
-                    m.from_user.mention,
-                ),
-                reply_markup=buttons.play_queued(
-                    chat_id, file.id, m.lang["play_now"]
-                ),
-            )
-            if tracks:
-                added = playlist_to_queue(chat_id, tracks)
-                await app.send_message(
-                    chat_id=m.chat.id,
-                    text=m.lang["playlist_queued"].format(len(tracks)) + added,
-                )
-            asyncio_prefetch(chat_id)
-            return
-
-    if not file.file_path:
-        fname_guess = None
-        if file.id:
-            for ext in (("mp4",) if video else ("webm", "m4a", "opus", "mp3")):
-                candidate = Path(f"downloads/{file.id}.{ext}")
-                if candidate.exists():
-                    fname_guess = str(candidate)
-                    break
-        if fname_guess:
-            file.file_path = fname_guess
+    queued_only = False
+    position = 0
+    play_item = file
+    async with anon.lock_for(chat_id):
+        if force:
+            queue.force_add(chat_id, file)
         else:
-            await sent.edit_text(m.lang["play_downloading"])
-            file.file_path = await yt.download(file.id, video=video)
+            position = queue.add(chat_id, file)
+            queued_only = should_queue_track(
+                force=False,
+                has_active_call=await db.get_call(chat_id),
+            )
+            if not queued_only:
+                play_item = queue.get_current(chat_id) or file
 
-    await anon.play_media(chat_id=chat_id, message=sent, media=file)
+        if not queued_only:
+            if not play_item.file_path:
+                fname_guess = None
+                if play_item.id:
+                    for ext in (("mp4",) if play_item.video else ("webm", "m4a", "opus", "mp3")):
+                        candidate = Path(f"downloads/{play_item.id}.{ext}")
+                        if candidate.exists():
+                            fname_guess = str(candidate)
+                            break
+                if fname_guess:
+                    play_item.file_path = fname_guess
+                else:
+                    await sent.edit_text(m.lang["play_downloading"])
+                    play_item.file_path = await yt.download(
+                        play_item.id, video=play_item.video
+                    )
+
+            await anon._play_media_locked(chat_id=chat_id, message=sent, media=play_item)
+
+    if queued_only:
+        await sent.edit_text(
+            m.lang["play_queued"].format(
+                position,
+                utils.escape_html(file.url, fallback=""),
+                utils.escape_html(file.title),
+                utils.escape_html(file.duration, fallback="0:00"),
+                m.from_user.mention,
+            ),
+            reply_markup=buttons.play_queued(
+                chat_id, file.id, m.lang["play_now"]
+            ),
+        )
+        if tracks:
+            added = playlist_to_queue(chat_id, tracks)
+            await app.send_message(
+                chat_id=m.chat.id,
+                text=m.lang["playlist_queued"].format(len(tracks)) + added,
+            )
+        asyncio_prefetch(chat_id)
+        return
+
     asyncio_prefetch(chat_id)
+    if play_item is not file:
+        await app.send_message(
+            chat_id=m.chat.id,
+            text=m.lang["play_queued"].format(
+                position,
+                utils.escape_html(file.url, fallback=""),
+                utils.escape_html(file.title),
+                utils.escape_html(file.duration, fallback="0:00"),
+                m.from_user.mention,
+            ),
+            reply_markup=buttons.play_queued(
+                chat_id, file.id, m.lang["play_now"]
+            ),
+        )
     if not tracks:
         return
     added = playlist_to_queue(chat_id, tracks)

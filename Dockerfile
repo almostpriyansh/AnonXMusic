@@ -33,6 +33,6 @@ ENV HOME="/home/appuser"
 USER appuser
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
-    CMD pgrep -f "python3 -m anony" >/dev/null || exit 1
+    CMD python3 -c "import os,sys; sys.exit(0 if any(b'anony' in open(f'/proc/{pid}/cmdline','rb').read() for pid in os.listdir('/proc') if pid.isdigit()) else 1)"
 
 CMD ["bash", "start"]

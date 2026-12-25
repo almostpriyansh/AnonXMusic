@@ -3,6 +3,7 @@
 # This file is part of AnonXMusic
 
 
+import time
 from pathlib import Path
 
 from pyrogram import filters, types
@@ -10,6 +11,18 @@ from pyrogram import filters, types
 from anony import app, config, lang, yt
 from anony.core.platforms import platforms
 from anony.helpers import utils
+
+_SONG_COOLDOWN = 20
+_song_last: dict[int, float] = {}
+
+
+def _cooldown_ok(user_id: int) -> bool:
+    now = time.time()
+    last = _song_last.get(user_id, 0)
+    if now - last < _SONG_COOLDOWN:
+        return False
+    _song_last[user_id] = now
+    return True
 
 
 async def _resolve_query(m: types.Message) -> str | None:
@@ -41,7 +54,10 @@ async def _download_and_send(m: types.Message, video: bool):
     path = await yt.download(track.id, video=video)
     if not path or not Path(path).exists():
         return await sent.edit_text(m.lang["error_no_file"].format(config.SUPPORT_CHAT))
-    caption = m.lang["song_done"].format(track.title, track.duration)
+    caption = m.lang["song_done"].format(
+        utils.escape_html(track.title),
+        utils.escape_html(track.duration, fallback="0:00"),
+    )
     try:
         if video:
             await m.reply_video(path, caption=caption, duration=track.duration_sec or 0)
@@ -49,7 +65,7 @@ async def _download_and_send(m: types.Message, video: bool):
             await m.reply_audio(
                 path,
                 caption=caption,
-                title=track.title,
+                title=(track.title or "Unknown")[:64],
                 performer=track.channel_name or "",
                 duration=track.duration_sec or 0,
             )
@@ -61,10 +77,14 @@ async def _download_and_send(m: types.Message, video: bool):
 @app.on_message(filters.command(["song"]) & ~app.bl_users)
 @lang.language()
 async def _song(_, m: types.Message):
+    if m.from_user and not _cooldown_ok(m.from_user.id):
+        return await m.reply_text(m.lang["song_cooldown"].format(_SONG_COOLDOWN))
     await _download_and_send(m, video=False)
 
 
 @app.on_message(filters.command(["video"]) & ~app.bl_users)
 @lang.language()
 async def _video(_, m: types.Message):
+    if m.from_user and not _cooldown_ok(m.from_user.id):
+        return await m.reply_text(m.lang["song_cooldown"].format(_SONG_COOLDOWN))
     await _download_and_send(m, video=True)
