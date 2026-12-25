@@ -16,7 +16,7 @@ from pytgcalls.pytgcalls_session import PyTgCallsSession
 
 from anony import (app, config, db, lang, logger,
                    queue, thumb, userbot, yt)
-from anony.helpers import Media, Track, buttons, diskcache
+from anony.helpers import Media, Track, buttons, diskcache, utils
 
 
 AUDIO_MAP = {
@@ -40,6 +40,28 @@ def _atempo_chain(speed: float) -> str:
     return f"atempo={speed:.2f}"
 
 
+def build_ffmpeg_parameters(
+    seek_time: int = 0,
+    remote: bool = False,
+    speed: float = 1.0,
+) -> str | None:
+    """Build py-tgcalls 3.0.1 ffmpeg_parameters.
+
+    py-tgcalls splits on `--audio` / `--video` (`part[2:]`) and `---start` /
+    `---mid` / `---end` (`part[3:]`). Filters such as `-af atempo=` must land
+    in the audio mid section, after `-i`.
+    """
+    parts: list[str] = []
+    if seek_time and seek_time > 1:
+        parts.append(f"-ss {int(seek_time)}")
+    if remote:
+        parts.append("-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5")
+    tempo = _atempo_chain(speed)
+    if tempo:
+        parts.append(f"--audio ---mid -af {tempo}")
+    return " ".join(parts) if parts else None
+
+
 class TgCall(PyTgCalls):
     def __init__(self):
         self.clients = []
@@ -54,21 +76,29 @@ class TgCall(PyTgCalls):
         return lock
 
     async def pause(self, chat_id: int) -> bool:
+        async with self.lock_for(chat_id):
+            return await self._pause_locked(chat_id)
+
+    async def _pause_locked(self, chat_id: int) -> bool:
         client = await db.get_assistant(chat_id)
         await db.playing(chat_id, paused=True)
         try:
             return await client.pause(chat_id)
         except (ConnectionNotFound, exceptions.NotInCallError):
-            await self.stop(chat_id)
+            await self._stop_locked(chat_id)
             return False
 
     async def resume(self, chat_id: int) -> bool:
+        async with self.lock_for(chat_id):
+            return await self._resume_locked(chat_id)
+
+    async def _resume_locked(self, chat_id: int) -> bool:
         client = await db.get_assistant(chat_id)
         await db.playing(chat_id, paused=False)
         try:
             return await client.resume(chat_id)
         except (ConnectionNotFound, exceptions.NotInCallError):
-            await self.stop(chat_id)
+            await self._stop_locked(chat_id)
             return False
 
     async def change_volume(self, chat_id: int, volume: int) -> None:
@@ -78,6 +108,10 @@ class TgCall(PyTgCalls):
         await client.change_volume_call(chat_id, volume)
 
     async def stop(self, chat_id: int) -> None:
+        async with self.lock_for(chat_id):
+            await self._stop_locked(chat_id)
+
+    async def _stop_locked(self, chat_id: int) -> None:
         current = queue.get_current(chat_id)
         if current and current.file_path:
             diskcache.unmark_playing(current.file_path)
@@ -102,17 +136,9 @@ class TgCall(PyTgCalls):
         audio_q = AUDIO_MAP.get(audio_name, types.AudioQuality.HIGH)
         video_q = VIDEO_MAP.get(str(video_name), types.VideoQuality.SD_480p)
 
-        parts = []
-        if seek_time and seek_time > 1:
-            parts.append(f"-ss {int(seek_time)}")
         path = str(media.file_path or "")
-        if path.startswith("http://") or path.startswith("https://"):
-            parts.append("-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5")
-        tempo = _atempo_chain(speed)
-        ffmpeg_parameters = " ".join(parts) if parts else None
-        if tempo:
-            # audio: section is understood by py-tgcalls 3.x
-            ffmpeg_parameters = ((ffmpeg_parameters + " ") if ffmpeg_parameters else "") + f"audio:-af {tempo}"
+        remote = path.startswith("http://") or path.startswith("https://")
+        ffmpeg_parameters = build_ffmpeg_parameters(seek_time, remote, speed)
 
         return types.MediaStream(
             media_path=media.file_path,
@@ -134,6 +160,16 @@ class TgCall(PyTgCalls):
         media: Media | Track,
         seek_time: int = 0,
     ) -> None:
+        async with self.lock_for(chat_id):
+            await self._play_media_locked(chat_id, message, media, seek_time)
+
+    async def _play_media_locked(
+        self,
+        chat_id: int,
+        message: Message,
+        media: Media | Track,
+        seek_time: int = 0,
+    ) -> None:
         client = await db.get_assistant(chat_id)
         _lang = await lang.get_lang(chat_id)
         _thumb = (
@@ -144,7 +180,7 @@ class TgCall(PyTgCalls):
 
         if not media.file_path:
             await message.edit_text(_lang["error_no_file"].format(config.SUPPORT_CHAT))
-            return await self.play_next(chat_id)
+            return await self._play_next_locked(chat_id)
 
         diskcache.mark_playing(media.file_path)
         stream = await self._stream_for(chat_id, media, seek_time)
@@ -164,9 +200,9 @@ class TgCall(PyTgCalls):
                 media.time = 1
                 await db.add_call(chat_id)
                 text = _lang["play_media"].format(
-                    media.url or "",
-                    media.title or "Unknown",
-                    media.duration or "0:00",
+                    utils.escape_html(media.url, fallback=""),
+                    utils.escape_html(media.title),
+                    utils.escape_html(media.duration, fallback="0:00"),
                     media.user or "",
                 )
                 keyboard = buttons.controls(chat_id)
@@ -200,35 +236,39 @@ class TgCall(PyTgCalls):
                 media.time = seek_time
         except FileNotFoundError:
             await message.edit_text(_lang["error_no_file"].format(config.SUPPORT_CHAT))
-            await self.play_next(chat_id)
+            await self._play_next_locked(chat_id)
         except exceptions.NoActiveGroupCall:
-            await self.stop(chat_id)
+            await self._stop_locked(chat_id)
             await message.edit_text(_lang["error_no_call"])
         except exceptions.NoAudioSourceFound:
             await message.edit_text(_lang["error_no_audio"])
-            await self.play_next(chat_id)
+            await self._play_next_locked(chat_id)
         except getattr(exceptions, "NoVideoSourceFound", tuple()):
             await message.edit_text(_lang["error_no_audio"])
-            await self.play_next(chat_id)
+            await self._play_next_locked(chat_id)
         except (ConnectionError, ConnectionNotFound, TelegramServerError,
                 TransportParseException, TimeoutError):
-            await self.stop(chat_id)
+            await self._stop_locked(chat_id)
             await message.edit_text(_lang["error_tg_server"])
         except RTMPStreamingUnsupported:
-            await self.stop(chat_id)
+            await self._stop_locked(chat_id)
             await message.edit_text(_lang["error_rtmp"])
         except Exception as ex:
             logger.exception("play_media failed in %s: %s", chat_id, ex)
             await message.edit_text(_lang["error_no_file"].format(config.SUPPORT_CHAT))
-            await self.play_next(chat_id)
+            await self._play_next_locked(chat_id)
 
     async def replay(self, chat_id: int) -> None:
+        async with self.lock_for(chat_id):
+            await self._replay_locked(chat_id)
+
+    async def _replay_locked(self, chat_id: int) -> None:
         if not await db.get_call(chat_id):
             return
 
         media = queue.get_current(chat_id)
         if not media:
-            return await self.stop(chat_id)
+            return await self._stop_locked(chat_id)
         _lang = await lang.get_lang(chat_id)
         old_id = media.message_id
         msg = await app.send_message(chat_id=chat_id, text=_lang["play_again"])
@@ -238,7 +278,7 @@ class TgCall(PyTgCalls):
                 await app.delete_messages(chat_id, old_id)
             except Exception:
                 pass
-        await self.play_media(chat_id, msg, media)
+        await self._play_media_locked(chat_id, msg, media)
 
     async def prefetch(self, chat_id: int) -> None:
         if chat_id in self._prefetching:
@@ -262,11 +302,11 @@ class TgCall(PyTgCalls):
 
     async def _play_next_locked(self, chat_id: int, depth: int = 0) -> None:
         if depth > 8:
-            return await self.stop(chat_id)
+            return await self._stop_locked(chat_id)
 
         if loop := await db.get_loop(chat_id):
             await db.set_loop(chat_id, loop - 1)
-            return await self.replay(chat_id)
+            return await self._replay_locked(chat_id)
 
         current = queue.get_current(chat_id)
         if current:
@@ -294,7 +334,7 @@ class TgCall(PyTgCalls):
                     queue.add(chat_id, related)
                     media = related
             if not media:
-                return await self.stop(chat_id)
+                return await self._stop_locked(chat_id)
 
         _lang = await lang.get_lang(chat_id)
         msg = await app.send_message(chat_id=chat_id, text=_lang["play_next"])
@@ -308,7 +348,7 @@ class TgCall(PyTgCalls):
                 return await self._play_next_locked(chat_id, depth + 1)
 
         media.message_id = msg.id
-        await self.play_media(chat_id, msg, media)
+        await self._play_media_locked(chat_id, msg, media)
         asyncio.create_task(self.prefetch(chat_id))
 
     async def ping(self) -> float:

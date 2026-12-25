@@ -49,7 +49,7 @@ def checkUB(play):
 
         stream = False
         if url and not yt.valid(url) and not platforms.matches(url):
-            if not utils.is_safe_stream_url(url):
+            if not utils.is_stream_url(url):
                 return await m.reply_text(m.lang["play_not_found"].format(config.SUPPORT_CHAT))
             stream = True
 

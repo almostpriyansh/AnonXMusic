@@ -82,22 +82,23 @@ async def _controls(_, query: types.CallbackQuery):
         if not media or pos == -1:
             return await query.edit_message_text(query.lang["play_expired"])
 
-        current = queue.get_current(chat_id)
-        m_id = current.message_id if current else 0
-        queue.force_add(chat_id, media, remove=pos)
-        try:
-            await app.delete_messages(
-                chat_id=chat_id, message_ids=[m_id, media.message_id], revoke=True
-            )
-            media.message_id = None
-        except Exception:
-            pass
+        async with anon.lock_for(chat_id):
+            current = queue.get_current(chat_id)
+            m_id = current.message_id if current else 0
+            queue.force_add(chat_id, media, remove=pos)
+            try:
+                await app.delete_messages(
+                    chat_id=chat_id, message_ids=[m_id, media.message_id], revoke=True
+                )
+                media.message_id = None
+            except Exception:
+                pass
 
-        msg = await app.send_message(chat_id=chat_id, text=query.lang["play_next"])
-        if not media.file_path:
-            media.file_path = await yt.download(media.id, video=media.video)
-        media.message_id = msg.id
-        return await anon.play_media(chat_id, msg, media)
+            msg = await app.send_message(chat_id=chat_id, text=query.lang["play_next"])
+            if not media.file_path:
+                media.file_path = await yt.download(media.id, video=media.video)
+            media.message_id = msg.id
+            return await anon._play_media_locked(chat_id, msg, media)
 
     elif action == "replay":
         media = queue.get_current(chat_id)
@@ -121,10 +122,13 @@ async def _controls(_, query: types.CallbackQuery):
             except Exception:
                 pass
             return
+        source = query.message.caption or query.message.text
+        if not source:
+            return
         mtext = re.sub(
             r"\n\n<blockquote>.*?</blockquote>",
             "",
-            query.message.caption.html or query.message.text.html,
+            source.html,
             flags=re.DOTALL,
         )
         keyboard = buttons.controls(

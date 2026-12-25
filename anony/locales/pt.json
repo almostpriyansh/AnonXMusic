@@ -197,5 +197,6 @@
     "cplay_off": "Channel play is disabled.",
     "cplay_invalid": "I could not find that channel.",
     "cplay_set": "Channel play linked to <b>{0}</b>. Use /cplay in this group.",
-    "cplay_missing": "Link a channel first with /channelplay."
+    "cplay_missing": "Link a channel first with /channelplay.",
+    "song_cooldown": "Please wait {0} seconds before downloading another song or video."
 }

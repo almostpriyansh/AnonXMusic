@@ -42,6 +42,8 @@ class YouTube:
         self.cookie_dir = "anony/cookies"
         self.warned = False
         self._locks: dict[str, asyncio.Lock] = {}
+        self.audio_exts = {".webm", ".m4a", ".opus", ".mp3", ".ogg", ".oga", ".aac", ".flac", ".wav"}
+        self.video_exts = {".mp4", ".mkv", ".mov", ".m4v"}
         self.regex = re.compile(
             r"(https?://)?(www\.|m\.|music\.)?"
             r"(youtube\.com/(watch\?v=|shorts/|playlist\?list=)|youtu\.be/)"
@@ -111,7 +113,14 @@ class YouTube:
                 try:
                     async with session.get(fetch) as resp:
                         resp.raise_for_status()
-                        data = await resp.read()
+                        length = resp.content_length
+                        if length is not None and length > 5 * 1024 * 1024:
+                            logger.warning("Cookie download too large from %s", url)
+                            continue
+                        data = await resp.content.read(5 * 1024 * 1024 + 1)
+                    if len(data) > 5 * 1024 * 1024:
+                        logger.warning("Cookie download exceeded 5 MB from %s", url)
+                        continue
                     dest = f"{self.cookie_dir}/{name}.txt"
                     with open(dest, "wb") as fw:
                         fw.write(data)
@@ -185,6 +194,9 @@ class YouTube:
             logger.warning("Playlist fetch failed: %s", ex)
         return tracks
 
+    def _allowed_exts(self, video: bool) -> set[str]:
+        return self.video_exts if video else self.audio_exts
+
     def _existing_file(self, video_id: str, video: bool) -> str | None:
         preferred = Path(f"downloads/{video_id}.{'mp4' if video else 'webm'}")
         if preferred.exists() and preferred.stat().st_size > 0:
@@ -193,8 +205,13 @@ class YouTube:
         folder = Path("downloads")
         if not folder.exists():
             return None
+        allowed = self._allowed_exts(video)
         matches = sorted(
-            [p for p in folder.glob(f"{video_id}.*") if p.is_file() and p.stat().st_size > 0],
+            [
+                p
+                for p in folder.glob(f"{video_id}.*")
+                if p.is_file() and p.stat().st_size > 0 and p.suffix.lower() in allowed
+            ],
             key=lambda p: p.stat().st_mtime,
             reverse=True,
         )
@@ -270,7 +287,10 @@ class YouTube:
                             ydl.download([url])
 
                     try:
-                        await asyncio.to_thread(_download)
+                        await asyncio.wait_for(
+                            asyncio.to_thread(_download),
+                            timeout=600,
+                        )
                     except Exception as ex:
                         last_error = ex
                         logger.warning(

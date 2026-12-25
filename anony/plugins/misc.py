@@ -12,7 +12,6 @@ from anony import anon, app, config, db, lang, queue, tasks, userbot
 from anony.helpers import buttons, diskcache
 
 
-@app.on_message(filters.video_chat_started, group=19)
 @app.on_message(filters.video_chat_ended, group=20)
 async def _watcher_vc(_, m: types.Message):
     await anon.stop(m.chat.id)
@@ -136,7 +135,7 @@ async def vc_watcher(sleep=15):
                 if not media:
                     continue
                 participants = await client.get_participants(chat_id)
-                if len(participants) < 2 and media.time > 30:
+                if (not participants or len(participants) < 2) and media.time > 30:
                     _lang = await lang.get_lang(chat_id)
                     try:
                         sent = await app.edit_message_reply_markup(

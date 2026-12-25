@@ -6,7 +6,7 @@
 from pyrogram import filters, types
 
 from anony import app, db, lang, queue
-from anony.helpers import can_manage_vc
+from anony.helpers import can_manage_vc, utils
 
 
 @app.on_message(filters.command(["shuffle"]) & filters.group & ~app.bl_users)
@@ -42,7 +42,7 @@ async def _remove(_, m: types.Message):
     item = queue.remove_at(m.chat.id, int(m.command[1]))
     if not item:
         return await m.reply_text(m.lang["queue_bad_index"])
-    await m.reply_text(m.lang["queue_removed"].format(item.title))
+    await m.reply_text(m.lang["queue_removed"].format(utils.escape_html(item.title)))
 
 
 @app.on_message(filters.command(["move"]) & filters.group & ~app.bl_users)

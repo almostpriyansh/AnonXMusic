@@ -91,21 +91,31 @@ install_py() {
     if uv sync --frozen -q; then
         pprint "Done.\n" "cgreen"
     else
-        pprint "Failed (continuing...)\n" "cred"
+        pprint "Failed.\n" "cred"
+        exit 1
     fi
+}
+
+env_quote() {
+    local value="$1"
+    value=${value//\\/\\\\}
+    value=${value//\"/\\\"}
+    value=${value//\$/\\\$}
+    value=${value//\`/\\\`}
+    printf '%s' "$value"
 }
 
 save_env_vars() {
     pprint "\n\nProcessing your variables..." "cgreen"
     [ -f .env ] && rm .env
     cat >.env <<EOF
-API_ID=$1
-API_HASH=$2
-BOT_TOKEN=$3
-MONGO_URL=$4
-LOGGER_ID=$5
-SESSION=$6
-OWNER_ID=$7
+API_ID="$(env_quote "$1")"
+API_HASH="$(env_quote "$2")"
+BOT_TOKEN="$(env_quote "$3")"
+MONGO_URL="$(env_quote "$4")"
+LOGGER_ID="$(env_quote "$5")"
+SESSION="$(env_quote "$6")"
+OWNER_ID="$(env_quote "$7")"
 EOF
 }
 
@@ -116,7 +126,7 @@ update
 install_pkgs python3 python3-venv ffmpeg curl unzip
 install_uv || exit 1
 install_deno
-install_py
+install_py || exit 1
 
 pprint "\nAnonXMusic Installation Completed.\n" "cgreen"
 

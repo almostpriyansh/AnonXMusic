@@ -84,7 +84,8 @@ class Thumbnail:
         return self.font1 if bold else self.font2
 
     async def start(self) -> None:
-        self.session = aiohttp.ClientSession()
+        timeout = aiohttp.ClientTimeout(total=20, connect=10)
+        self.session = aiohttp.ClientSession(timeout=timeout)
 
     async def close(self) -> None:
         if self.session:

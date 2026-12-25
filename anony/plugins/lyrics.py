@@ -7,6 +7,7 @@ import aiohttp
 from pyrogram import filters, types
 
 from anony import app, db, lang, queue
+from anony.helpers import utils
 
 
 async def _fetch_lyrics(query: str) -> str | None:
@@ -25,10 +26,10 @@ async def _fetch_lyrics(query: str) -> str | None:
     artist = item.get("artistName") or ""
     if not text:
         return None
-    header = f"<b>{title}</b>"
+    header = f"<b>{utils.escape_html(title)}</b>"
     if artist:
-        header += f" — {artist}"
-    body = text.strip()
+        header += f" — {utils.escape_html(artist)}"
+    body = utils.escape_html(text.strip(), fallback="")
     if len(body) > 3500:
         body = body[:3500] + "…"
     return f"{header}\n\n{body}"
