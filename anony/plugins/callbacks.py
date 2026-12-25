@@ -115,7 +115,7 @@ async def _controls(_, query: types.CallbackQuery):
 
     try:
         if action in ["skip", "replay", "stop"]:
-            await query.message.reply_text(reply, quote=False)
+            await app.send_message(chat_id=chat_id, text=reply)
             try:
                 await query.message.delete()
             except Exception:
